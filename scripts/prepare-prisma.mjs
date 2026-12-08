@@ -12,6 +12,9 @@ if (isPostgres && fs.existsSync(pgSchemaPath)) {
   console.log('[prepare-prisma] Detected PostgreSQL DATABASE_URL. Switching schema to postgresql...');
   fs.copyFileSync(pgSchemaPath, schemaPath);
 
+  console.log('[prepare-prisma] Generating PostgreSQL Prisma client...');
+  execSync('npx prisma generate', { stdio: 'inherit' });
+
   if (process.env.VERCEL || process.env.RUN_DB_SYNC === 'true') {
     console.log('[prepare-prisma] Pushing schema and seeding PostgreSQL database...');
     execSync('npx prisma db push --skip-generate', { stdio: 'inherit' });
