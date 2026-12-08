@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ask-postgres
+    environment:
+      POSTGRES_USER: ask_admin
+      POSTGRES_PASSWORD: ask_secure_password_change_me
+      POSTGRES_DB: ask_career_guidance
+    ports:
+      - '5432:5432'
+    volumes:
+      - ask_pg_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: ask-redis
+    ports:
+      - '6379:6379'
+
+volumes:
+  ask_pg_data:

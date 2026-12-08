@@ -1,0 +1,775 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =========================================================
+// 1. IDENTITY, RBAC & AUTHENTICATION
+// =========================================================
+
+model User {
+  id           String    @id @default(uuid())
+  email        String?   @unique
+  phone        String?   @unique
+  fullName     String
+  passwordHash String?
+  isActive     Boolean   @default(true)
+  mfaEnabled   Boolean   @default(false)
+  lastLoginAt  DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  userRoles               UserRole[]
+  sessions                Session[]
+  authEvents              AuthEvent[]
+  staffProfile            StaffProfile?
+  studentProfile          Student?
+  parentLinks             ParentLink[]
+  assignedLeads           Lead[]                     @relation("LeadOwner")
+  createdLeads            Lead[]                     @relation("LeadCreator")
+  leadNotes               LeadNote[]
+  followUps               FollowUp[]
+  tasks                   Task[]
+  interactions            InteractionRecord[]
+  verifiedDocs            VerificationRecord[]
+  statusChanges           ApplicationStatusHistory[]
+  counsellorAppointments  Appointment[]              @relation("CounsellorAppointments")
+  auditLogs               AuditLog[]
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  code        String   @unique // ADMIN, MANAGER, COUNSELLOR, STAFF, STUDENT, PARENT
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions RolePermission[]
+  userRoles   UserRole[]
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique // e.g., leads:read_all, leads:assign, applications:verify, cms:edit, audit:read
+  module      String
+  description String?
+  createdAt   DateTime @default(now())
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model UserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  assignedAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+model Session {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenJti  String    @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuthEvent {
+  id        String   @id @default(uuid())
+  userId    String?
+  identifier String
+  eventType String   // LOGIN_SUCCESS, LOGIN_FAILED, OTP_SENT, OTP_VERIFIED, LOGOUT, SESSION_REVOKED
+  ipAddress String?
+  details   String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model OtpChallenge {
+  id          String    @id @default(uuid())
+  phone       String
+  purpose     String    // LOGIN, REGISTER, PARENT_ACCESS
+  codeHash    String
+  attempts    Int       @default(0)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+// =========================================================
+// 2. CRM: LEADS, SOURCES, FOLLOW-UPS, TASKS & INTERACTIONS
+// =========================================================
+
+model LeadSource {
+  id        String   @id @default(uuid())
+  code      String   @unique // WEBSITE_ENQUIRY, CALLBACK_REQUEST, COUNSELLING_BOOKING, WALK_IN, REFERRAL, IMPORT, SCHOLARSHIP_ENQUIRY
+  name      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  leads Lead[]
+}
+
+model Lead {
+  id                  String    @id @default(uuid())
+  referenceCode       String    @unique
+  fullName            String
+  phone               String
+  email               String?
+  district            String?
+  state               String    @default("Tamil Nadu")
+  interestedStream    String?
+  interestedCourse    String?
+  preferredCollege    String?
+  preferredLocation   String?
+  academicSummary     String?
+  enquiryMessage      String?
+  status              String    @default("NEW") // NEW, ASSIGNED, CONTACTED, INTERESTED, COUNSELLING, APPLICATION_STARTED, APPLIED, ADMISSION_CONFIRMED, ON_HOLD, NOT_INTERESTED, LOST
+  priority            String    @default("NORMAL") // HIGH, NORMAL, LOW
+  sourceId            String
+  assignedToId        String?
+  createdById         String?
+  duplicateFlag       Boolean   @default(false)
+  duplicateOfLeadId   String?
+  nextFollowUpAt      DateTime?
+  lastContactedAt     DateTime?
+  convertedStudentId  String?   @unique
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  source           LeadSource          @relation(fields: [sourceId], references: [id])
+  assignedTo       User?               @relation("LeadOwner", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy        User?               @relation("LeadCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  convertedStudent Student?            @relation(fields: [convertedStudentId], references: [id], onDelete: SetNull)
+  notes            LeadNote[]
+  followUps        FollowUp[]
+  tasks            Task[]
+  interactions     InteractionRecord[]
+  appointments     Appointment[]
+
+  @@index([phone])
+  @@index([status])
+  @@index([assignedToId])
+}
+
+model LeadNote {
+  id        String   @id @default(uuid())
+  leadId    String
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+
+  lead   Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id])
+}
+
+model FollowUp {
+  id           String    @id @default(uuid())
+  leadId       String
+  counsellorId String
+  scheduledAt  DateTime
+  mode         String    @default("CALL") // CALL, WHATSAPP, IN_PERSON, EMAIL
+  status       String    @default("PENDING") // PENDING, COMPLETED, MISSED, RESCHEDULED
+  outcome      String?
+  notes        String?
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  lead       Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  counsellor User @relation(fields: [counsellorId], references: [id])
+}
+
+model Task {
+  id           String    @id @default(uuid())
+  leadId       String?
+  assignedToId String
+  title        String
+  description  String?
+  dueAt        DateTime?
+  status       String    @default("OPEN") // OPEN, IN_PROGRESS, DONE
+  priority     String    @default("MEDIUM")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  lead       Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  assignedTo User  @relation(fields: [assignedToId], references: [id])
+}
+
+model InteractionRecord {
+  id          String   @id @default(uuid())
+  leadId      String?
+  studentId   String?
+  userId      String
+  channel     String   // CALL, COUNSELLING_SESSION, WHATSAPP, EMAIL, WALK_IN
+  summary     String
+  outcome     String?
+  interactedAt DateTime @default(now())
+
+  lead    Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  student Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id])
+}
+
+// =========================================================
+// 3. STUDENTS, GUARDIANS, ACADEMICS, PREFERENCES & CONSENT
+// =========================================================
+
+model Student {
+  id               String    @id @default(uuid())
+  userId           String    @unique
+  studentCode      String    @unique
+  dateOfBirth      String?
+  gender           String?
+  community        String?   // OC, BC, BCM, MBC, SC, SCA, ST
+  aadhaarLast4     String?
+  addressLine      String?
+  city             String?
+  district         String?
+  state            String    @default("Tamil Nadu")
+  pincode          String?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user                    User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead                    Lead?
+  guardians               Guardian[]
+  academicRecords         AcademicRecord[]
+  preferences             StudentPreference[]
+  consents                ConsentRecord[]
+  parentLinks             ParentLink[]
+  applications            Application[]
+  scholarshipApplications ScholarshipApplication[]
+  interactions            InteractionRecord[]
+  appointments            Appointment[]
+}
+
+model Guardian {
+  id           String   @id @default(uuid())
+  studentId    String
+  fullName     String
+  relationship String   // Father, Mother, Guardian
+  phone        String
+  email        String?
+  occupation   String?
+  annualIncome Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model AcademicRecord {
+  id             String   @id @default(uuid())
+  studentId      String
+  level          String   // SSLC_10TH, HSC_12TH, DIPLOMA, UG
+  boardOrUniv    String
+  schoolOrCollege String
+  passingYear    Int
+  stream         String?
+  percentage     Float
+  physicsMarks   Float?
+  chemistryMarks Float?
+  mathsMarks     Float?
+  biologyMarks   Float?
+  registerNumber String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model StudentPreference {
+  id             String   @id @default(uuid())
+  studentId      String
+  priorityOrder  Int      @default(1)
+  preferredStream String
+  courseId       String?
+  collegeId      String?
+  preferredCity  String?
+  hostelRequired Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  student Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course?  @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  college College? @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+}
+
+model ConsentRecord {
+  id          String    @id @default(uuid())
+  studentId   String
+  consentType String    // DATA_PROCESSING, WHATSAPP_UPDATES, PARENT_PORTAL_ACCESS
+  granted     Boolean   @default(true)
+  policyVersion String  @default("2026.1")
+  grantedAt   DateTime  @default(now())
+  revokedAt   DateTime?
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model ParentLink {
+  id           String    @id @default(uuid())
+  studentId    String
+  parentUserId String
+  relationship String
+  isAuthorized Boolean   @default(true)
+  authorizedAt DateTime  @default(now())
+  revokedAt    DateTime?
+
+  student    Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  parentUser User    @relation(fields: [parentUserId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, parentUserId])
+}
+
+// =========================================================
+// 4. INSTITUTIONS: UNIVERSITIES, COLLEGES, CAMPUSES, COURSES & FEES
+// =========================================================
+
+model University {
+  id            String    @id @default(uuid())
+  slug          String    @unique
+  name          String
+  shortName     String?
+  type          String    // STATE, CENTRAL, DEEMED, PRIVATE
+  accreditation String?
+  city          String
+  state         String    @default("Tamil Nadu")
+  website       String?
+  overview      String?
+  isPublished   Boolean   @default(true)
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  colleges College[]
+}
+
+model College {
+  id              String    @id @default(uuid())
+  slug            String    @unique
+  universityId    String?
+  name            String
+  shortCode       String?
+  institutionType String    // ENGINEERING, MEDICAL, NURSING, ALLIED_HEALTH, AGRICULTURE, ARTS_SCIENCE, MANAGEMENT, LAW
+  ownership       String    @default("Private Aided/Self-Financing")
+  accreditation   String?   // NAAC A+, NBA, NMC, INC, ICAR
+  establishedYear Int?
+  city            String
+  district        String
+  state           String    @default("Tamil Nadu")
+  overview        String
+  highlights      String?   // JSON string array of highlights
+  hostelAvailable Boolean   @default(true)
+  hostelDetails   String?
+  facilities      String?   // JSON string array of facilities
+  placementSummary String?
+  latitude        Float?
+  longitude       Float?
+  isFeatured      Boolean   @default(false)
+  isPublished     Boolean   @default(true)
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  university         University?         @relation(fields: [universityId], references: [id], onDelete: SetNull)
+  campuses           Campus[]
+  departments        Department[]
+  courses            Course[]
+  studentPreferences StudentPreference[]
+  appPreferences     ApplicationPreference[]
+}
+
+model Campus {
+  id          String   @id @default(uuid())
+  collegeId   String
+  name        String
+  address     String
+  city        String
+  isMain      Boolean  @default(false)
+  hostelBoys  Boolean  @default(true)
+  hostelGirls Boolean  @default(true)
+  transport   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  college College @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+}
+
+model Department {
+  id        String   @id @default(uuid())
+  collegeId String
+  name      String
+  hodName   String?
+  overview  String?
+  createdAt DateTime @default(now())
+
+  college College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  courses Course[]
+}
+
+model Course {
+  id              String    @id @default(uuid())
+  slug            String    @unique
+  collegeId       String
+  departmentId    String?
+  name            String
+  degreeLevel     String    // UG, PG, DIPLOMA
+  stream          String    // ENGINEERING, MEDICAL, NURSING, ALLIED_HEALTH, AGRICULTURE, ARTS_SCIENCE, MANAGEMENT
+  durationYears   Float
+  intakeSeats     Int?
+  studyMode       String    @default("Full-Time")
+  overview        String?
+  careerProspects String?
+  isPublished     Boolean   @default(true)
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  college            College                 @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  department         Department?             @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  eligibilityRules   EligibilityRule[]
+  feeStructures      FeeStructure[]
+  studentPreferences StudentPreference[]
+  appPreferences     ApplicationPreference[]
+}
+
+model EligibilityRule {
+  id              String   @id @default(uuid())
+  courseId        String
+  minimumPercent  Float
+  requiredSubjects String  // e.g., "Physics, Chemistry, Mathematics"
+  entranceExam    String?  // e.g., "TNEA / NEET / ICAR"
+  ageLimit        String?
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+}
+
+model FeeStructure {
+  id             String   @id @default(uuid())
+  courseId       String
+  academicYear   String   @default("2026-27")
+  quotaType      String   @default("Counselling / Merit") // Counselling / Merit, Management
+  tuitionFeePerYear Int
+  hostelFeePerYear  Int?
+  otherFees      Int?
+  currency       String   @default("INR")
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+}
+
+// =========================================================
+// 5. ADMISSIONS: APPLICATIONS, DOCUMENTS & VERIFICATION
+// =========================================================
+
+model Application {
+  id                 String    @id @default(uuid())
+  applicationNumber  String    @unique // ASK-APP-2026-0001
+  studentId          String
+  academicYear       String    @default("2026-27")
+  status             String    @default("DRAFT") // DRAFT, SUBMITTED, UNDER_REVIEW, DOC_CLARIFICATION, VERIFIED, SHORTLISTED, ADMISSION_CONFIRMED, REJECTED, WITHDRAWN
+  currentStep        Int       @default(1)
+  declarationAccepted Boolean  @default(false)
+  submittedAt        DateTime?
+  confirmedAt        DateTime?
+  confirmedCollege   String?
+  confirmedCourse    String?
+  remarks            String?
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  student       Student                    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  preferences   ApplicationPreference[]
+  documents     ApplicationDocument[]
+  statusHistory ApplicationStatusHistory[]
+}
+
+model ApplicationPreference {
+  id            String   @id @default(uuid())
+  applicationId String
+  rank          Int      @default(1)
+  collegeId     String
+  courseId      String
+  hostelNeeded  Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  college     College     @relation(fields: [collegeId], references: [id])
+  course      Course      @relation(fields: [courseId], references: [id])
+}
+
+model ApplicationDocument {
+  id                 String    @id @default(uuid())
+  applicationId      String
+  documentType       String    // PHOTO, SSLC_MARKSHEET, HSC_MARKSHEET, TRANSFER_CERTIFICATE, COMMUNITY_CERTIFICATE, ID_PROOF, INCOME_CERTIFICATE
+  originalFileName   String
+  storageKey         String    @unique
+  mimeType           String
+  sizeBytes          Int
+  verificationStatus String    @default("PENDING") // PENDING, APPROVED, CLARIFICATION_REQUESTED, REJECTED
+  uploadedAt         DateTime  @default(now())
+  deletedAt          DateTime?
+
+  application   Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  verifications VerificationRecord[]
+}
+
+model VerificationRecord {
+  id           String   @id @default(uuid())
+  documentId   String
+  reviewerId   String
+  decision     String   // APPROVED, CLARIFICATION_REQUESTED, REJECTED
+  comments     String?
+  reviewedAt   DateTime @default(now())
+
+  document ApplicationDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  reviewer User                @relation(fields: [reviewerId], references: [id])
+}
+
+model ApplicationStatusHistory {
+  id            String   @id @default(uuid())
+  applicationId String
+  fromStatus    String?
+  toStatus      String
+  changedById   String
+  reason        String?
+  changedAt     DateTime @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  changedBy   User        @relation(fields: [changedById], references: [id])
+}
+
+// =========================================================
+// 6. SCHOLARSHIPS & CUTOFF TOOLS
+// =========================================================
+
+model Scholarship {
+  id                  String    @id @default(uuid())
+  slug                String    @unique
+  title               String
+  provider            String    // State Govt, Central Govt, Institutional Merit
+  category            String    // MERIT, COMMUNITY, FIRST_GRADUATE, MINORITY, SPORTS
+  maxBenefitAmount    Int?
+  benefitSummary      String
+  eligibilityCriteria String
+  applicableStreams   String
+  deadlineDate        DateTime?
+  isPublished         Boolean   @default(true)
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  applications ScholarshipApplication[]
+}
+
+model ScholarshipApplication {
+  id            String   @id @default(uuid())
+  scholarshipId String
+  studentId     String
+  referenceCode String   @unique
+  status        String   @default("SUBMITTED") // SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED
+  notes         String?
+  submittedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  scholarship Scholarship @relation(fields: [scholarshipId], references: [id], onDelete: Cascade)
+  student     Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model CutoffRule {
+  id               String   @id @default(uuid())
+  stream           String   // ENGINEERING, MEDICAL, AGRICULTURE, NURSING, ALLIED_HEALTH
+  title            String
+  formulaSummary   String
+  maxScore         Float
+  weightsJson      String   // JSON mapping subject weights
+  bandsJson        String   // JSON cutoff interpretation bands
+  disclaimer       String
+  effectiveDate    DateTime
+  isPublished      Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// =========================================================
+// 7. COMMUNICATIONS, CMS & OPERATIONS
+// =========================================================
+
+model MessageTemplate {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  channel   String   // WHATSAPP, EMAIL, SMS
+  name      String
+  subject   String?
+  body      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  outboundMessages OutboundMessage[]
+}
+
+model OutboundMessage {
+  id              String   @id @default(uuid())
+  templateId      String?
+  channel         String   // WHATSAPP, EMAIL, SMS
+  recipient       String
+  subject         String?
+  body            String
+  status          String   @default("QUEUED") // QUEUED, SENT, DELIVERED, FAILED
+  providerRef     String?
+  providerPayload String?
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+
+  template MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+}
+
+model StaffProfile {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  employeeId  String   @unique
+  designation String
+  department  String
+  branch      String   @default("Perambalur HQ")
+  maxActiveLeads Int   @default(50)
+  isAvailableForAutoAssign Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Appointment {
+  id            String   @id @default(uuid())
+  leadId        String?
+  studentId     String?
+  counsellorId  String?
+  scheduledFor  DateTime
+  mode          String   @default("IN_PERSON") // IN_PERSON, VIDEO, PHONE
+  status        String   @default("SCHEDULED") // SCHEDULED, COMPLETED, CANCELLED, NO_SHOW
+  topic         String
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  lead       Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  student    Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  counsellor User?    @relation("CounsellorAppointments", fields: [counsellorId], references: [id], onDelete: SetNull)
+}
+
+model CmsPage {
+  id             String   @id @default(uuid())
+  slug           String   @unique
+  title          String
+  heroHeading    String
+  heroSubheading String
+  bodyMarkdown   String
+  seoTitle       String?
+  seoDescription String?
+  isPublished    Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+}
+
+model Banner {
+  id         String   @id @default(uuid())
+  placement  String   @default("HOME_HERO")
+  title      String
+  subtitle   String
+  ctaLabel   String?
+  ctaHref    String?
+  isActive   Boolean  @default(true)
+  sortOrder  Int      @default(1)
+  updatedAt  DateTime @updatedAt
+}
+
+model Announcement {
+  id          String    @id @default(uuid())
+  title       String
+  category    String    // ADMISSION_ALERT, COUNSELLING, SCHOLARSHIP, EXAM_UPDATE
+  summary     String
+  content     String
+  isPinned    Boolean   @default(false)
+  isPublished Boolean   @default(true)
+  publishedAt DateTime  @default(now())
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model FaqItem {
+  id          String   @id @default(uuid())
+  category    String
+  question    String
+  answer      String
+  sortOrder   Int      @default(1)
+  isPublished Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model Testimonial {
+  id          String   @id @default(uuid())
+  studentName String
+  courseAndCollege String
+  quote       String
+  batchYear   String
+  isPublished Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String   // e.g., LEAD_ASSIGNED, APPLICATION_CONFIRMED, DOCUMENT_VERIFIED, PERMISSION_UPDATED
+  entityType String
+  entityId   String
+  beforeJson String?
+  afterJson  String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
